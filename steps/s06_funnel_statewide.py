@@ -135,7 +135,7 @@ def main() -> None:
     st["acs_gap"] = (st.rental / st.renter_1_4).round(2)
 
     lic = [r for r in _log_values("04_tag_rentals") if r["metric"].startswith("license_rate_among_absentee_")]
-    p = float(lic[0]["value"]) if lic else None
+    p = float(lic[-1]["value"]) if lic else None  # latest run; the log appends across reruns
 
     non_metro = st[~st.metro]
     exact_metro = int(metro.headline.sum())
