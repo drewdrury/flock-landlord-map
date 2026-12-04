@@ -2,13 +2,20 @@
 
 Confirmed rental: the parcel number matches an active long-term rental license
                   (Denver citywide, City of Boulder).
-Likely rental:    owner mailing address differs from the property address (directionals and
-                  unit numbers ignored), with no long-term license match and no Denver
+Likely rental:    owner mailing address differs from the property address, with no long-term
+                  license match and no Denver
                   short-term rental license (Denver STRs must be the host's primary residence).
                   The parcel layer has no owner-occupant field, so these are the only signals.
+                  Addresses are compared on house number plus the first word of the street
+                  name (directionals, street type and unit ignored), and the ZIP when both
+                  sides have one. This is deliberately conservative: an owner who lives in
+                  another unit of the same building is treated as owner-occupant.
+                  A parcel with no property address has unknown absentee status (not Likely).
 Absentee type:    out_of_state, colorado_outside_metro, in_metro_elsewhere, by mailing address.
                   Metro ZIPs are derived from the parcel data itself: a ZIP is "metro" when most
-                  parcels with that situs ZIP sit in a metro county.
+                  parcels using it, as the property ZIP or as the mailing ZIP of an
+                  owner-occupied home, sit in a metro county. The second rule covers counties
+                  whose parcels carry no property ZIP (Adams, Boulder, Broomfield).
 """
 from __future__ import annotations
 
@@ -21,14 +28,23 @@ from lib.normalize import street_core
 STEP = "04_tag_rentals"
 
 
+NAME_SUBS = {"ST": "SAINT", "STE": "SAINT", "MT": "MOUNT", "FT": "FORT"}
+
+
 def _cmp(addr_norm: str) -> str:
-    """Comparison key: street core with single-letter directionals removed.
-    Situs addresses carry "N"/"S" that owner mailing addresses often drop."""
-    toks = street_core(addr_norm).split(" ")
-    return " ".join(t for t in toks if t not in DIRS)
+    """Comparison key: house number plus the first word of the street name.
+    Drops directionals, street type and unit, so "1 W ELM DR 80", "1 ELM DR #80" and
+    "1 ELM DRIVE" all match. Returns "" when there is no house number (PO boxes etc.)."""
+    toks = [t for t in street_core(addr_norm).split(" ") if t and t not in DIRS]
+    if len(toks) < 2 or not any(c.isdigit() for c in toks[0]) or toks[0] == "PO":
+        return ""
+    name = toks[1]
+    if name in NAME_SUBS and len(toks) > 2:
+        name = NAME_SUBS[name]
+    return toks[0] + " " + name
 
 
-DIRS = {"N", "S", "E", "W", "NE", "NW", "SE", "SW"}
+DIRS = {"N", "S", "E", "W", "NE", "NW", "SE", "SW", "NORTH", "SOUTH", "EAST", "WEST"}
 
 
 def main() -> None:
@@ -39,11 +55,18 @@ def main() -> None:
     cmap = dict(zip(u, map(_cmp, u)))
     situs_core = df.situs_norm.map(cmap).fillna("")
     mail_core = df.mail_norm.map(cmap).fillna("")
-    has_mail = mail_core != ""
-    same = (situs_core == mail_core) & ((df.mail_zip5 == df.situs_zip5) | (df.situs_zip5 == ""))
-    df["absentee"] = [bool(a) if m else None for a, m in zip(has_mail & ~same, has_mail)]
+    has_mail = df.mail_norm.fillna("") != ""
+    has_situs = df.situs_norm.fillna("") != ""
+    zip_ok = (df.mail_zip5 == df.situs_zip5) | (df.situs_zip5 == "") | (df.mail_zip5 == "")
+    same = (situs_core != "") & (situs_core == mail_core) & zip_ok
+    known = has_mail & has_situs
+    df["absentee"] = [bool(a) if k else None for a, k in zip(has_mail & ~same, known)]
+    log(STEP, "parcels_no_situs_address_absentee_unknown", int((has_mail & ~has_situs).sum()))
 
-    zip_county = df[df.situs_zip5 != ""].groupby("situs_zip5").metro.mean()
+    z1 = df.loc[df.situs_zip5 != "", ["situs_zip5", "metro"]].rename(columns={"situs_zip5": "z"})
+    z2 = df.loc[(df.absentee == False) & (df.mail_zip5 != ""), ["mail_zip5", "metro"]]  # noqa: E712
+    z2 = z2.rename(columns={"mail_zip5": "z"})
+    zip_county = pd.concat([z1, z2]).groupby("z").metro.mean()
     metro_zips = set(zip_county[zip_county > 0.5].index)
     log(STEP, "metro_zips_derived", len(metro_zips))
 

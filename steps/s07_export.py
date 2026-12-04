@@ -18,9 +18,27 @@ STEP = "07_export"
 
 
 def mask_table(df: pd.DataFrame, cfg: dict) -> dict:
-    groups = df.loc[df.group_type == "individual", "group_key"].dropna().unique()
-    order = sorted(groups, key=lambda g: hashlib.sha1(g.encode()).hexdigest())
-    return {g: cfg["privacy"]["mask_label"].format(n=i + 1) for i, g in enumerate(order)}
+    """Stable masked labels for individual owners (and personal trusts when configured)."""
+    pv = cfg["privacy"]
+    out = {}
+    kinds = [("individual", pv["mask_label"])]
+    if pv.get("mask_trusts"):
+        kinds.append(("trust", pv.get("trust_mask_label", "Personal trust #{n:04d}")))
+    for gtype, label in kinds:
+        groups = df.loc[df.group_type == gtype, "group_key"].dropna().unique()
+        order = sorted(groups, key=lambda g: hashlib.sha1(g.encode()).hexdigest())
+        out.update({g: label.format(n=i + 1) for i, g in enumerate(order)})
+    return out
+
+
+def rep_rows(df: pd.DataFrame) -> pd.DataFrame:
+    """One representative row per owner group: the mailing address used on the most of
+    its homes (ties go to the higher Fit Score). Lead address, city, state and absentee
+    type all come from this one row, so they always describe the same address."""
+    d = df.assign(_mk=df.mail_norm.fillna("") + "|" + df.mail_zip5.fillna(""))
+    d["_n"] = d.groupby(["group_key", "_mk"])._mk.transform("size")
+    d = d.sort_values(["group_key", "_n", "fit_score"], ascending=[True, False, False])
+    return d.drop_duplicates("group_key").set_index("group_key")
 
 
 def _clean(v):
@@ -43,12 +61,13 @@ def map_payload(df: pd.DataFrame, masks: dict, masked: bool, cfg: dict, asof: st
     """Compact map data: an owner table plus one array per home (see FIELDS)."""
     counties = list(cfg["metro_counties"])
     owners, oidx = [], {}
+    rep = rep_rows(df)
     for g, sub in df.groupby("group_key", sort=True):
-        r = sub.iloc[0]
-        indiv = r.group_type == "individual"
-        name = masks.get(g, r.group_name) if (masked and indiv) else r.group_name
+        r = rep.loc[g]
+        hide = masked and g in masks
+        name = masks[g] if hide else r.group_name
         oidx[g] = len(owners)
-        members = sorted({m for m in sub.owner_raw if m}) if not indiv else []
+        members = sorted({m for m in sub.owner_raw if m}) if not (hide or r.group_type == "individual") else []
         owners.append([name, r.group_type, r.mail_city or "", r.mail_state or "",
                        int(r.homes_owned_statewide), int(r.homes_owned_metro),
                        _clean(sub.fit_score.max()), r.link_reason or "",
@@ -89,10 +108,11 @@ def leads(df: pd.DataFrame, masks: dict, masked: bool, asof: str) -> pd.DataFram
     hl["valid_sale_price"] = hl.sale_price.where(hl.equity_proxy.notna())
     hl["valid_value"] = hl.actual_value.where(hl.equity_proxy.notna())
     g = hl.groupby("group_key")
+    rep = rep_rows(hl)
     out = pd.DataFrame({
         "group_name": g.group_name.first(), "group_type": g.group_type.first(),
-        "Street": g.mail_addr1.first(), "City": g.mail_city.first(), "State": g.mail_state.first(),
-        "PostalCode": g.mail_zip5.first(),
+        "Street": rep.mail_addr1, "City": rep.mail_city, "State": rep.mail_state,
+        "PostalCode": rep.mail_zip5,
         "Fit_Score__c": g.fit_score.max(),
         "Homes_Owned__c": g.homes_owned_statewide.first(),
         "Homes_Owned_Metro__c": g.homes_owned_metro.first(),
@@ -111,7 +131,7 @@ def leads(df: pd.DataFrame, masks: dict, masked: bool, asof: str) -> pd.DataFram
     out["Equity_Proxy__c"] = out.Equity_Proxy__c.replace([np.inf, -np.inf], np.nan)
     out["LTV__c"] = ""
     out["Equity_Proxy_Note__c"] = "Equity proxy, not a loan balance"
-    out["Absentee_Type__c"] = g.absentee_type.agg(lambda s: s.mode().iat[0] if len(s.mode()) else "")
+    out["Absentee_Type__c"] = rep.absentee_type.fillna("")
     out["Owner_Type__c"] = out.group_type
     out["LeadSource"] = "Public records prospecting map"
     out["Data_As_Of__c"] = asof
@@ -119,8 +139,9 @@ def leads(df: pd.DataFrame, masks: dict, masked: bool, asof: str) -> pd.DataFram
     out["Company"] = out.group_name
     out["LastName"] = np.select([indiv, out.group_type == "trust"], ["Owner", "Trustee"], "Entity contact")
     if masked:
-        out.loc[indiv, "Company"] = [masks[k] for k in out.index[indiv]]
-        out.loc[indiv, "Street"] = ""
+        hide = out.index.isin(list(masks))
+        out.loc[hide, "Company"] = [masks[k] for k in out.index[hide]]
+        out.loc[hide, "Street"] = ""
     cols = ["Company", "LastName", "Street", "City", "State", "PostalCode", "LeadSource",
             "Fit_Score__c", "Homes_Owned__c", "Homes_Owned_Metro__c", "Headline_Homes__c",
             "Confirmed_Rental_Homes__c", "Likely_Rental_Homes__c", "Long_Hold_Homes__c",
@@ -155,7 +176,7 @@ def main() -> None:
 
     log(STEP, "flock_owned_homes_metro", int((df.flag_flock & df.metro & df.is_home).sum()))
     log(STEP, "flock_owned_homes_statewide", int((df.flag_flock & df.is_home).sum()))
-    log(STEP, "individual_owner_groups_masked", len(masks))
+    log(STEP, "owner_groups_masked", len(masks))
 
 
 if __name__ == "__main__":

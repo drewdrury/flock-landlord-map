@@ -175,6 +175,8 @@ statewide:
 privacy:
   mask_individuals: true          # Flock-facing outputs. Private copy is always unmasked.
   mask_label: "Individual owner #{n:04d}"
+  mask_trusts: false              # true masks trust names too (they often contain a person's name)
+  trust_mask_label: "Personal trust #{n:04d}"
 
 outputs:
   public_dir: outputs/public
