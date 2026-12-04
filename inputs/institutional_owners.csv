@@ -1,0 +1,10 @@
+pattern,owner,source
+INVITATION HOMES|\bIH[2-6] PROPERTY|\bIH BORROWER,Invitation Homes,Company 10-K subsidiary naming
+\bAMH\b|AMERICAN HOMES 4 RENT|AMH 20\d\d,American Homes 4 Rent (AMH),Company 10-K subsidiary naming
+PROGRESS RESIDENTIAL|\bFKH SFR|FIRSTKEY HOMES|\bFREO\b|PRETIUM,Progress Residential / FirstKey (Pretium),Public reporting
+TRICON|\bSFR JV\b|TAH 20\d\d,Tricon Residential,Public reporting
+HOME PARTNERS OF AMERICA|\bHPA (BORROWER|II|US)\b,Home Partners of America (Blackstone),Public reporting
+VINEBROOK|MAIN STREET RENEWAL|AMHERST SFR|AMHERST RESIDENTIAL,VineBrook / Amherst (Main Street Renewal),Public reporting
+CERBERUS SFR|\bRESICAP\b|\bVINEBROOK\b,Cerberus SFR / ResiCap,Public reporting
+OPENDOOR|OFFERPAD|ZILLOW HOMES|REDFINNOW,iBuyers,Public reporting
+DIVVY HOMES|ARRIVED HOMES|LANDIS TECHNOLOGIES|SYLVAN HOMES,Rent-to-own and fractional platforms,Public reporting

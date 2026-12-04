@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+data/
+outputs/private/
+logs/*.partial
+.DS_Store

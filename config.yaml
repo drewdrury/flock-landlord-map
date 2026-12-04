@@ -1,0 +1,180 @@
+# Flock landlord prospecting map: single configuration file.
+# Every threshold, weight and source used by the pipeline lives here.
+# Change this file, rerun `python run.py`, and compare the new run log to the old one.
+
+project:
+  name: "Denver metro landlord prospecting map"
+  author: "Drew Drury"
+  disclaimer: >-
+    Concept prototype by Drew Drury. Not affiliated with or endorsed by Flock Homes.
+    Built only from publicly available information and meant to be illustrative.
+
+# Counties that make up the target metro (names as they appear in the parcel layer).
+metro_counties: [Denver, Jefferson, Arapahoe, Adams, Douglas, Broomfield, Boulder]
+
+# Portfolio size is counted across every county the statewide parcel layer covers.
+portfolio_scope: statewide
+
+sources:
+  oit_parcels:
+    # Colorado OIT public parcels composite (ArcGIS REST). Confirmed by 00_probe.
+    layer_url: "https://gis.colorado.gov/public/rest/services/Address_and_Parcel/Colorado_Public_Parcels/FeatureServer/0"
+    page_size: 1000          # records per request; the service caps this
+    max_retries: 5
+    sleep_seconds: 0.2
+  sos_entities:
+    domain: "data.colorado.gov"
+    dataset_id: "4ykn-tg5h"  # Business Entities in Colorado. Confirmed by 00_probe.
+    page_size: 50000
+  census:
+    # ACS 5-year table-based summary files (national, filtered to Colorado). No API key needed.
+    acs_year: 2023
+    table_url: "https://www2.census.gov/programs-surveys/acs/summary_file/{year}/table-based-SF/data/5YRData/acsdt5y{year}-{table}.dat"
+    tables: [b25001, b25004, b25032]
+    state_fips: "08"
+  rental_licenses:
+    # Bulk public rental license sources, matched to parcels by parcel number.
+    # Cities without a bulk source are documented in inputs/rental_license_sources.md.
+    - city: Denver
+      county: Denver
+      kind: long_term
+      url: "https://services1.arcgis.com/zdB7qR0BtYrg0Xpl/arcgis/rest/services/ODC_residential_rental_property_active_licenses/FeatureServer/52"
+      parcel_field: PARCEL_NUM
+      parcel_zfill: 13
+      status_field: LICENSE_STATUS
+    - city: Boulder
+      county: Boulder
+      kind: long_term
+      url: "https://gis.bouldercolorado.gov/ags_svr1/rest/services/plan/RentalHousingLicenses/MapServer/0"
+      parcel_field: BOCOPIN
+      parcel_zfill: 0
+      status_field: STATUS
+    - city: Denver
+      county: Denver
+      kind: short_term
+      # Denver short-term rentals must be the host's primary residence, so an STR license
+      # is an owner-occupant signal and removes a home from "Likely rental".
+      url: "https://services1.arcgis.com/zdB7qR0BtYrg0Xpl/arcgis/rest/services/ODC_short_term_rental_licenses_active_or_pending_renewal/FeatureServer/54"
+      parcel_field: PARCEL_NUM
+      parcel_zfill: 13
+      status_field: ""
+  attribution:
+    oit_parcels: "State of Colorado Public parcels were accessed on {date} from https://gis.colorado.gov/public/rest/services/Address_and_Parcel"
+    oit_terms: "Commercial use allowed with attribution; resale of the data is prohibited."
+
+# Map raw parcel layer fields to the standard columns used by every later step.
+# Filled in from the 00_probe schema report.
+field_map:
+  county: countyName
+  parcel_id: parcel_id
+  owner_name: owner
+  owner_name2: owner2
+  mail_addr1: ownerAdd
+  mail_city: ownAddCty
+  mail_state: ownAddStt
+  mail_country: ownAddCou
+  mail_zip: ownAddZip
+  situs_addr: situsAdd
+  situs_city: sitAddCty
+  situs_zip: sitAddZip
+  land_use_code: landUseCde      # empty in all 7 metro counties as of the April 2026 load
+  land_use_desc: landUseDsc
+  sale_date: saleDate            # text, M/D/YYYY
+  sale_price: salePrice          # text
+  actual_value: apprValTot       # assessor actual (appraised) value
+  date_received: dateReceived    # date the county load reached the state
+
+# Property criteria confirmed with Drew on 2026-12-04 (see inputs/flock_criteria.md).
+property_criteria:
+  include_types: [single_family, townhome, condo, two_to_four, residential_unspecified]   # residential_unspecified: pending Drew
+  exclude_types: [multifamily_5plus, manufactured, other_residential, vacant_land, commercial, exempt, unknown, other]
+  # Funnel row 1 ("all residential parcels") counts these types.
+  residential_types: [single_family, townhome, condo, two_to_four, residential_unspecified, multifamily_5plus, manufactured, other_residential]
+  price_cap: null                 # no cap
+  high_value_flag_over: 1000000   # flag "High value, check fit"
+  condition_filter: null          # inspection decides; no public condition field
+
+# Land use classification from the county land use description (the code field is empty in
+# the metro counties). Rules are tried in order; first match wins. Values seen per county are in
+# data/interim/<date>/land_use_classification.csv after each run.
+land_use_rules:
+  - {type: other_residential, codes: [], desc_regex: "NURSING|BOARDING|SENIOR CITIZEN|ASSISTED|GRACE YEAR|MISC IMPS"}
+  - {type: vacant_land,       codes: [], desc_regex: "VACANT|RESIDENTIAL LAND|^LAND\\b|MOBILE HOME LAND"}
+  - {type: two_to_four,       codes: [], desc_regex: "DUPLEX|TRIPLEX|FOURPLEX|4-PLEX|TWO FAMILY|2-4 UNIT|DUP/TRI"}
+  - {type: multifamily_5plus, codes: [], desc_regex: "APART|APTS|MULTI|4 TO 8|5\\+|9\\+|UNITS"}
+  - {type: manufactured,      codes: [], desc_regex: "MOBILE|MANUFACT|^MH\\b"}
+  - {type: townhome,          codes: [], desc_regex: "ROW ?HOUSE|TOWN ?HOUSE|TOWNHOME"}
+  - {type: condo,             codes: [], desc_regex: "CONDO"}
+  - {type: single_family,     codes: [], desc_regex: "SFR|SINGLE FAM|ONE FAMILY"}
+  # Adams and Douglas report most homes only as "Residential"; Boulder has no land use values.
+  - {type: residential_unspecified, codes: [], desc_regex: "^RESIDENTIAL$|^RESIDENTIAL IMPROVED|^RES$"}
+  - {type: exempt,            codes: [], desc_regex: "EXEMPT|GOVERN|CHURCH|SCHOOL|RELIGIOUS|PUBLIC"}
+  - {type: commercial,        codes: [], desc_regex: "COMMERC|INDUSTR|OFFICE|RETAIL|AGRIC|MIXED"}
+
+candidate:
+  min_homes: 2
+  max_homes: 25
+  long_hold_years: 10
+  min_valid_sale_price: 10000     # sales below this are deed transfers, not market sales
+  as_of_date: null                # null = run date; set YYYY-MM-DD to freeze
+
+# Owners matched here are excluded as institutional single-family owners.
+excluded_institutions_file: inputs/institutional_owners.csv
+
+# Owners matched here are flagged as Flock-owned (own map layer, excluded from prospects).
+flock_owner_patterns: ["FLOCK HOMES", "FLOCK HOME", "FLOCK FUND", "FLOCK OP", "FLOCK PROPERTY"]
+
+# Non-landlord owners removed before scoring.
+non_landlord_patterns:
+  - "^CITY (AND COUNTY )?OF "
+  - "COUNTY OF |^COUNTY "
+  - "^STATE OF |^UNITED STATES"
+  - "HOUSING AUTHORITY|SCHOOL DISTRICT|METRO(POLITAN)? DISTRICT|URBAN RENEWAL"
+  - "HOMEOWNERS ASS|HOA\\b|CONDOMINIUM ASS|OWNERS ASS"
+  - "CHURCH|PARISH|DIOCESE|MINISTR"
+  - "HABITAT FOR HUMANITY|LAND TRUST\\b"
+  - "FEDERAL NATIONAL MORTGAGE|FEDERAL HOME LOAN|SECRETARY OF HOUSING|VETERANS AFFAIRS"
+
+# LLC linking rules (Secretary of State data).
+entity_linking:
+  link_on_principal_address: true
+  link_on_registered_agent: true
+  # Agents or addresses serving more than this many entities are treated as commercial
+  # services (registered agent companies, virtual offices) and never used to link.
+  max_entities_per_agent: 25
+  max_entities_per_principal_address: 25
+  commercial_agent_patterns:
+    - "REGISTERED AGENT"
+    - "CORPORATION SERVICE|\\bCSC\\b|CT CORPORATION|NATIONAL REGISTERED|INCORP SERVICES|COGENCY|LEGALZOOM|NORTHWEST REGISTERED|UNITED STATES CORPORATION AGENTS|HARBOR COMPLIANCE|BUSINESS FILINGS|LEGALINC|ZENBUSINESS|VCORP|SPIEGEL|A REGISTERED AGENT"
+
+# Flock Fit Score. Proposed 2026-12-04; Drew signs off before deliverables.
+fit_score:
+  rental_status: {Confirmed: 25, Likely: 15}
+  absentee: {out_of_state: 20, colorado_outside_metro: 15, in_metro_elsewhere: 10}
+  hold_years:          # [min_years, points], highest matching band wins
+    - [20, 20]
+    - [15, 15]
+    - [10, 10]
+  portfolio_size:      # [min_homes, points]
+    - [11, 20]
+    - [5, 15]
+    - [2, 10]
+  equity_proxy:        # [min ratio of assessor value to last sale price, points]
+    - [2.0, 15]
+    - [1.5, 10]
+    - [1.2, 5]
+  top_tier_min: 75
+
+statewide:
+  # Mountain and resort counties: absentee owners there are often second-home owners.
+  # Flagged automatically when ACS seasonal vacancy share of housing units is above this level.
+  resort_seasonal_share_threshold: 0.20
+  resort_counties_always: [Summit, Eagle, Pitkin, Routt, San Miguel, Grand, Gunnison, Hinsdale, Ouray, San Juan]
+
+privacy:
+  mask_individuals: true          # Flock-facing outputs. Private copy is always unmasked.
+  mask_label: "Individual owner #{n:04d}"
+
+outputs:
+  public_dir: outputs/public
+  private_dir: outputs/private    # git-ignored; stays on this computer only
