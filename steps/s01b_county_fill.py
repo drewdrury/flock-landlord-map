@@ -20,7 +20,7 @@ import sys
 
 import pandas as pd
 
-from lib.common import SESSION, get_json, interim_dir, log, raw_dir
+from lib.common import load_config, SESSION, get_json, interim_dir, log, raw_dir
 
 STEP = "01b_county_fill"
 DOUGLAS = "https://services.arcgis.com/seTexOicoRXDvRsJ/arcgis/rest/services/OpenData/FeatureServer"
@@ -83,15 +83,24 @@ def pick_type(types: pd.Series) -> str | None:
     return None
 
 
-def douglas() -> pd.DataFrame:
+def douglas(min_price: float | None = None) -> pd.DataFrame:
     loc = arcgis_table(f"{DOUGLAS}/5", "ACCOUNT_NO,STATE_PARCEL_NO", "douglas_location")
     sales = arcgis_table(f"{DOUGLAS}/7", "ACCOUNT_NO,SALE_DATE,SALE_PRICE,DEED_TYPE", "douglas_sales")
     imps = arcgis_table(f"{DOUGLAS}/8", "ACCOUNT_NO,PROPERTY_TYPE_CODE", "douglas_improvements")
     loc = loc[loc.STATE_PARCEL_NO.notna() & (loc.STATE_PARCEL_NO != "None")].drop_duplicates("ACCOUNT_NO")
-    # Latest recorded deed of any price, the same meaning as "last sale" in the state layer.
+    # Default: latest recorded deed of any price, the same meaning as "last sale" in the state layer.
+    # With candidate.douglas_hold_min_price set, the latest deed at or above that price is used,
+    # so a $0 transfer (e.g. into the owner's own LLC or trust) does not reset years held.
+    # Accounts with no such deed fall back to the latest deed of any price.
     sales["d"] = pd.to_datetime(pd.to_numeric(sales.SALE_DATE, errors="coerce"), unit="ms")
     sales["p"] = pd.to_numeric(sales.SALE_PRICE, errors="coerce")
-    s = sales.dropna(subset=["d"]).sort_values("d").groupby("ACCOUNT_NO").tail(1).set_index("ACCOUNT_NO")
+    sales = sales.dropna(subset=["d"]).sort_values("d")
+    s = sales.groupby("ACCOUNT_NO").tail(1).set_index("ACCOUNT_NO")
+    if min_price:
+        q = sales[sales.p >= min_price].groupby("ACCOUNT_NO").tail(1).set_index("ACCOUNT_NO")
+        log(STEP, "douglas_accounts_hold_from_priced_sale", int(q.index.isin(s.index).sum()),
+            f"latest deed >= {min_price:,.0f}; others keep latest deed")
+        s = pd.concat([q, s[~s.index.isin(q.index)]])
     imps["t"] = imps.PROPERTY_TYPE_CODE.str.upper().str.strip().map(IMPROVEMENT_TYPES)
     t = imps.groupby("ACCOUNT_NO").t.agg(pick_type)
     out = loc.rename(columns={"ACCOUNT_NO": "account", "STATE_PARCEL_NO": "parcel_id"})
@@ -147,10 +156,12 @@ def boulder() -> pd.DataFrame:
 
 
 def main() -> None:
+    cfg = load_config()
+    min_price = cfg["candidate"].get("douglas_hold_min_price")
     frames = []
     for fn in (douglas, adams, boulder):
         try:
-            f = fn()
+            f = fn(min_price) if fn is douglas else fn()
             frames.append(f)
             log(STEP, f"fill_rows_{fn.__name__}", len(f))
         except Exception as e:  # noqa: BLE001  a failed fill is logged, never guessed
