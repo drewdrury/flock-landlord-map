@@ -142,6 +142,7 @@ def fetch_census(cfg: dict) -> None:
         url = c["table_url"].format(year=c["acs_year"], table=table)
         r = SESSION.get(url, timeout=600, stream=True)
         r.raise_for_status()
+        r.encoding = r.encoding or "utf-8"  # server sends no charset; iter_lines would yield bytes
         keep, header = [], None
         prefix = f"0500000US{c['state_fips']}"
         for line in r.iter_lines(decode_unicode=True):

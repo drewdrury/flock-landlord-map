@@ -35,26 +35,53 @@ def _clean(v):
     return v
 
 
-def map_records(df: pd.DataFrame, masks: dict, masked: bool) -> list[dict]:
-    recs = []
-    for r in df.itertuples():
+TYPES = ["single_family", "townhome", "condo", "two_to_four", "residential_unspecified"]
+ABS = ["out_of_state", "colorado_outside_metro", "in_metro_elsewhere"]
+
+
+def map_payload(df: pd.DataFrame, masks: dict, masked: bool, cfg: dict, asof: str) -> dict:
+    """Compact map data: an owner table plus one array per home (see FIELDS)."""
+    counties = list(cfg["metro_counties"])
+    owners, oidx = [], {}
+    for g, sub in df.groupby("group_key", sort=True):
+        r = sub.iloc[0]
         indiv = r.group_type == "individual"
-        name = masks.get(r.group_key, r.group_name) if (masked and indiv) else r.group_name
-        recs.append({k: _clean(v) for k, v in {
-            "id": r.parcel_id, "lat": r.lat, "lon": r.lon, "county": r.county,
-            "addr": r.situs_addr, "city": r.situs_city, "type": r.ptype,
-            "owner": name, "owner_type": r.group_type, "group": r.group_key_id,
-            "mail_city": r.mail_city, "mail_state": r.mail_state,
-            "homes": r.homes_owned_statewide, "homes_metro": r.homes_owned_metro,
-            "sale_date": r.sale_date, "sale_price": r.sale_price, "years_held": r.years_held,
-            "value": r.actual_value, "equity_proxy": r.equity_proxy, "equity_note": r.equity_proxy_note,
-            "rental": r.rental_status, "absentee": r.absentee_type, "high_value": bool(r.high_value_flag),
-            "score": r.fit_score, "s_rental": r.score_rental, "s_absentee": r.score_absentee,
-            "s_hold": r.score_hold, "s_portfolio": r.score_portfolio, "s_equity": r.score_equity,
-            "long_hold": bool(r.f6_long_hold), "top_tier": bool(r.f7_top_tier),
-            "flock": bool(r.flag_flock), "linked": r.link_reason or None,
-        }.items()})
-    return recs
+        name = masks.get(g, r.group_name) if (masked and indiv) else r.group_name
+        oidx[g] = len(owners)
+        members = sorted({m for m in sub.owner_raw if m}) if not indiv else []
+        owners.append([name, r.group_type, r.mail_city or "", r.mail_state or "",
+                       int(r.homes_owned_statewide), int(r.homes_owned_metro),
+                       _clean(sub.fit_score.max()), r.link_reason or "",
+                       members if len(members) > 1 else [], bool(sub.flag_flock.any())])
+    homes = []
+    for r in df.itertuples():
+        flags = (1 if r.high_value_flag else 0) | (2 if r.f6_long_hold else 0) | (
+            4 if r.f7_top_tier else 0) | (8 if r.ptype == "residential_unspecified" else 0) | (
+            16 if r.flag_flock else 0)
+        rental = {"Confirmed": 0, "Likely": 1}.get(r.rental_status, 2)
+        homes.append([
+            _clean(round(r.lat, 5)) if r.lat == r.lat else None,
+            _clean(round(r.lon, 5)) if r.lon == r.lon else None,
+            oidx[r.group_key], counties.index(r.county),
+            TYPES.index(r.ptype) if r.ptype in TYPES else -1,
+            r.situs_addr or "", r.situs_city or "",
+            r.sale_date.strftime("%Y-%m-%d") if isinstance(r.sale_date, pd.Timestamp) and not pd.isna(r.sale_date) else None,
+            _clean(r.sale_price), _clean(r.years_held), _clean(r.actual_value), _clean(r.equity_proxy),
+            rental, ABS.index(r.absentee_type) if r.absentee_type in ABS else -1,
+            _clean(r.fit_score), _clean(r.score_rental), _clean(r.score_absentee), _clean(r.score_hold),
+            _clean(r.score_portfolio), _clean(r.score_equity), flags,
+        ])
+    return {
+        "as_of": asof, "masked": masked, "counties": counties, "types": TYPES, "absentee": ABS,
+        "owner_fields": ["name", "type", "mail_city", "mail_state", "homes_statewide", "homes_metro",
+                         "best_score", "linked_by", "linked_entities", "flock"],
+        "home_fields": ["lat", "lon", "owner", "county", "type", "addr", "city", "sale_date",
+                        "sale_price", "years_held", "value", "equity_proxy", "rental", "absentee",
+                        "score", "s_rental", "s_absentee", "s_hold", "s_portfolio", "s_equity", "flags"],
+        "flag_bits": {"high_value": 1, "long_hold": 2, "top_tier": 4, "type_unverified": 8, "flock": 16},
+        "weights": cfg["fit_score"],
+        "owners": owners, "homes": homes,
+    }
 
 
 def leads(df: pd.DataFrame, masks: dict, masked: bool, asof: str) -> pd.DataFrame:
@@ -117,8 +144,9 @@ def main() -> None:
 
     for masked, private in [(True, False), (False, True)]:
         d = out_dir(cfg, private=private)
-        recs = map_records(show, masks, masked)
-        (d / "map_data.json").write_text(json.dumps({"as_of": asof, "homes": recs}, separators=(",", ":")))
+        payload = map_payload(show, masks, masked, cfg, asof)
+        recs = payload["homes"]
+        (d / "map_data.json").write_text(json.dumps(payload, separators=(",", ":"), default=str))
         ld = leads(df, masks, masked, asof)
         ld.to_csv(d / "salesforce_leads.csv", index=False)
         tag = "private" if private else "public"

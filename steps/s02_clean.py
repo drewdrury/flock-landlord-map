@@ -108,6 +108,25 @@ def main() -> None:
     combos = df[["land_use_code", "land_use_desc"]].drop_duplicates()
     combos["ptype"] = [_classify(cfg, c, d) for c, d in zip(combos.land_use_code, combos.land_use_desc)]
     df = df.merge(combos, on=["land_use_code", "land_use_desc"], how="left")
+    # County assessor fills (step 01b): property type where the state layer has none or only
+    # "Residential", and sale date/price where the state layer has none (Douglas).
+    df["ptype_source"] = "State parcel layer land use"
+    fp = interim_dir() / "county_fill.parquet"
+    if fp.exists():
+        fill = pd.read_parquet(fp).drop_duplicates(["county", "parcel_id"])
+        df = df.merge(fill, on=["county", "parcel_id"], how="left")
+        m = df.ptype.isin(["unknown", "residential_unspecified"]) & df.fill_ptype.notna()
+        df.loc[m, "ptype"] = df.loc[m, "fill_ptype"]
+        df.loc[m, "ptype_source"] = df.loc[m, "fill_source"]
+        log(STEP, "ptype_filled_from_county_assessor", int(m.sum()))
+        if "fill_sale_date" in df:
+            ms = df.sale_date.isna() & df.fill_sale_date.notna()
+            df.loc[ms, "sale_date"] = pd.to_datetime(df.loc[ms, "fill_sale_date"]).dt.strftime("%m/%d/%Y")
+            df.loc[ms, "sale_price"] = df.loc[ms, "fill_sale_price"]
+            log(STEP, "sales_filled_from_county_assessor", int(ms.sum()))
+        df = df.drop(columns=[c for c in ["fill_ptype", "fill_sale_date", "fill_sale_price", "fill_source"] if c in df])
+    else:
+        log(STEP, "county_fill", "no county_fill.parquet; state layer only")
     # Boulder has no land use values: use the rental license building type where one exists.
     from lib import licenses
     for src in cfg["sources"]["rental_licenses"]:
