@@ -87,7 +87,7 @@ def main() -> None:
 
     for col in ["owner_name", "owner_name2", "mail_country", "mail_addr1", "mail_city", "mail_state", "mail_zip",
                 "situs_addr", "situs_city", "situs_zip", "land_use_code", "land_use_desc",
-                "sale_date", "sale_price", "actual_value", "parcel_id", "_lat", "_lon"]:
+                "sale_date", "sale_price", "actual_value", "parcel_id", "account", "_lat", "_lon"]:
         if col not in df:
             df[col] = None
     df = df.rename(columns={"_lat": "lat", "_lon": "lon"})
@@ -95,11 +95,17 @@ def main() -> None:
     df["county"] = df["county"].astype(str).str.strip().str.title()
     before = len(df)
     df["parcel_id"] = df["parcel_id"].astype(str).str.strip()
-    has_id = ~df["parcel_id"].isin(["", "None", "nan"])
-    dup = has_id & df.duplicated(["county", "parcel_id"], keep="first")
+    df["account"] = df["account"].astype(str).str.strip().replace({"None": None, "nan": None, "": None})
+    # Some counties list a parcel once per owner (Boulder); condo units can share one parcel_id
+    # under separate accounts (Douglas, Jefferson). Keep one row per account, or per parcel_id
+    # when the county gives no account.
+    key = df["account"].fillna("PID:" + df["parcel_id"])
+    has_id = ~df["parcel_id"].isin(["", "None", "nan"]) | df["account"].notna()
+    dup = has_id & pd.DataFrame({"c": df.county, "k": key}).duplicated(keep="first")
     df = df[~dup].reset_index(drop=True)
     log(STEP, "duplicate_parcel_rows_dropped", before - len(df),
-        "same parcel listed once per owner in some counties; first row kept")
+        "same account (or parcel_id when no account) listed more than once; first row kept")
+    df["uid"] = df.county + "|" + df["account"].fillna("") + "|" + df["parcel_id"]
     df["metro"] = df["county"].isin(cfg["metro_counties"])
 
     # property type
@@ -113,8 +119,18 @@ def main() -> None:
     df["ptype_source"] = "State parcel layer land use"
     fp = interim_dir() / "county_fill.parquet"
     if fp.exists():
-        fill = pd.read_parquet(fp).drop_duplicates(["county", "parcel_id"])
-        df = df.merge(fill, on=["county", "parcel_id"], how="left")
+        fill = pd.read_parquet(fp)
+        cols = ["fill_ptype", "fill_sale_date", "fill_sale_price", "fill_source"]
+        for c in cols:
+            if c not in fill:
+                fill[c] = None
+        by_acct = fill[fill.account.notna()].drop_duplicates(["county", "account"])
+        by_pid = fill[fill.account.isna()].drop_duplicates(["county", "parcel_id"])
+        a = df[["county", "account"]].merge(by_acct[["county", "account"] + cols], on=["county", "account"], how="left")
+        b = df[["county", "parcel_id"]].merge(by_pid[["county", "parcel_id"] + cols], on=["county", "parcel_id"], how="left")
+        for c in cols:
+            df[c] = a[c].values
+            df[c] = df[c].where(df[c].notna(), b[c].values)
         m = df.ptype.isin(["unknown", "residential_unspecified"]) & df.fill_ptype.notna()
         df.loc[m, "ptype"] = df.loc[m, "fill_ptype"]
         df.loc[m, "ptype_source"] = df.loc[m, "fill_source"]

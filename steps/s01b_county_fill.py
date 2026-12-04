@@ -7,8 +7,9 @@ Gaps found in the April 2026 state load and the county source that fills each:
 - Boulder: no land use at all          -> Boulder County Assessor Buildings.csv + Account_Parcels.csv
 
 Output: data/raw/<date>/county_fill/<county>_*.csv raw pulls, then
-data/interim/<date>/county_fill.parquet with one row per state parcel_id:
-county, parcel_id, fill_ptype, fill_sale_date, fill_sale_price, fill_source.
+data/interim/<date>/county_fill.parquet with one row per county account
+(Douglas, Boulder) or state parcel_id (Adams): county, account, parcel_id, fill_ptype,
+fill_sale_date, fill_sale_price, fill_source.
 Step 02 applies fill_ptype where the state layer type is unknown or unspecified, and the sale
 fields where the state layer has none. Nothing is estimated.
 """
@@ -86,18 +87,17 @@ def douglas() -> pd.DataFrame:
     loc = arcgis_table(f"{DOUGLAS}/5", "ACCOUNT_NO,STATE_PARCEL_NO", "douglas_location")
     sales = arcgis_table(f"{DOUGLAS}/7", "ACCOUNT_NO,SALE_DATE,SALE_PRICE,DEED_TYPE", "douglas_sales")
     imps = arcgis_table(f"{DOUGLAS}/8", "ACCOUNT_NO,PROPERTY_TYPE_CODE", "douglas_improvements")
-    loc = loc[loc.STATE_PARCEL_NO.notna() & (loc.STATE_PARCEL_NO != "None")]
-    # latest recorded deed of any price, same meaning as "last sale" in the state layer
+    loc = loc[loc.STATE_PARCEL_NO.notna() & (loc.STATE_PARCEL_NO != "None")].drop_duplicates("ACCOUNT_NO")
+    # Latest recorded deed of any price, the same meaning as "last sale" in the state layer.
     sales["d"] = pd.to_datetime(pd.to_numeric(sales.SALE_DATE, errors="coerce"), unit="ms")
     sales["p"] = pd.to_numeric(sales.SALE_PRICE, errors="coerce")
-    s = sales.merge(loc, on="ACCOUNT_NO").sort_values("d").groupby("STATE_PARCEL_NO").tail(1)
+    s = sales.dropna(subset=["d"]).sort_values("d").groupby("ACCOUNT_NO").tail(1).set_index("ACCOUNT_NO")
     imps["t"] = imps.PROPERTY_TYPE_CODE.str.upper().str.strip().map(IMPROVEMENT_TYPES)
-    t = imps.merge(loc, on="ACCOUNT_NO").groupby("STATE_PARCEL_NO").t.agg(pick_type)
-    out = pd.DataFrame({"parcel_id": sorted(set(s.STATE_PARCEL_NO) | set(t.index))})
-    out = out.merge(s[["STATE_PARCEL_NO", "d", "p"]].rename(columns={"STATE_PARCEL_NO": "parcel_id"}),
-                    on="parcel_id", how="left")
-    out["fill_ptype"] = out.parcel_id.map(t)
-    out = out.rename(columns={"d": "fill_sale_date", "p": "fill_sale_price"})
+    t = imps.groupby("ACCOUNT_NO").t.agg(pick_type)
+    out = loc.rename(columns={"ACCOUNT_NO": "account", "STATE_PARCEL_NO": "parcel_id"})
+    out["fill_sale_date"] = out.account.map(s.d)
+    out["fill_sale_price"] = out.account.map(s.p)
+    out["fill_ptype"] = out.account.map(t)
     out["county"] = "Douglas"
     out["fill_source"] = "Douglas County Assessor OpenData (sales, improvements)"
     return out
@@ -107,7 +107,7 @@ def adams() -> pd.DataFrame:
     imps = arcgis_table(ADAMS_IMPS, "parcelnb,proptype", "adams_improvements")
     imps["t"] = imps.proptype.str.upper().str.strip().map(IMPROVEMENT_TYPES)
     t = imps.groupby("parcelnb").t.agg(pick_type).dropna()
-    return pd.DataFrame({"parcel_id": t.index, "fill_ptype": t.values, "county": "Adams",
+    return pd.DataFrame({"parcel_id": t.index, "account": None, "fill_ptype": t.values, "county": "Adams",
                          "fill_source": "Adams County Assessor Property_Improvements"})
 
 
@@ -137,9 +137,13 @@ def boulder() -> pd.DataFrame:
     bld = csv_file(f"{BOULDER}/Buildings.csv", "boulder_buildings",
                    lambda c: c in {"strap", "bldgClass", "designCodeDscr", "UnitCount", "status_cd"})
     bld["t"] = [boulder_type(str(c).strip(), d, u) for c, d, u in zip(bld.bldgClass, bld.designCodeDscr, bld.UnitCount)]
-    t = bld.merge(acct, on="strap").groupby("Parcelno").t.agg(pick_type).dropna()
-    return pd.DataFrame({"parcel_id": t.index, "fill_ptype": t.values, "county": "Boulder",
-                         "fill_source": "Boulder County Assessor Buildings.csv"})
+    t = bld.groupby("strap").t.agg(pick_type)
+    out = acct.drop_duplicates("strap").rename(columns={"strap": "account", "Parcelno": "parcel_id"})
+    out["fill_ptype"] = out.account.map(t)
+    out = out[out.fill_ptype.notna()]
+    out["county"] = "Boulder"
+    out["fill_source"] = "Boulder County Assessor Buildings.csv"
+    return out
 
 
 def main() -> None:
@@ -154,6 +158,7 @@ def main() -> None:
     if frames:
         out = pd.concat(frames, ignore_index=True)
         out["parcel_id"] = out.parcel_id.astype(str).str.strip()
+        out["account"] = out.account.where(out.account.notna(), None)
         out.to_parquet(interim_dir() / "county_fill.parquet", index=False)
 
 

@@ -67,6 +67,7 @@ sources:
 field_map:
   county: countyName
   parcel_id: parcel_id
+  account: account              # county account number; several accounts can share a parcel_id (condo units)
   owner_name: owner
   owner_name2: owner2
   mail_addr1: ownerAdd
