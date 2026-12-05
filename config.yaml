@@ -117,7 +117,7 @@ candidate:
   max_homes: 25
   long_hold_years: 10
   min_valid_sale_price: 10000     # sales below this are deed transfers, not market sales
-  douglas_hold_min_price: null    # e.g. 10000: Douglas years held from the latest deed at this price or more
+  douglas_hold_min_price: 10000   # e.g. 10000: Douglas years held from the latest deed at this price or more
   as_of_date: null                # null = run date; set YYYY-MM-DD to freeze
 
 # Owners matched here are excluded as institutional single-family owners.
