@@ -43,6 +43,9 @@ def main() -> None:
     df["f2_flock_type"] = df.metro & df.is_home
     df["f3_rental"] = df.f2_flock_type & df.rental_status.notna()
     df["f4_absentee"] = df.f3_rental & (df.absentee == True)  # noqa: E712
+    df["f4b_one_plus"] = (df.f4_absentee
+                          & df.homes_owned_statewide.between(1, c["max_homes"])
+                          & ~df.flag_institution & ~df.flag_flock & ~df.flag_non_landlord)
     df["f5_portfolio"] = (df.f4_absentee
                           & df.homes_owned_statewide.between(c["min_homes"], c["max_homes"])
                           & ~df.flag_institution & ~df.flag_flock & ~df.flag_non_landlord)

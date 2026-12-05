@@ -165,7 +165,7 @@ fit_score:
     - [2.0, 15]
     - [1.5, 10]
     - [1.2, 5]
-  top_tier_min: 75
+  top_tier_min: 60
 
 statewide:
   # Mountain and resort counties: absentee owners there are often second-home owners.

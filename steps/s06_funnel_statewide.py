@@ -31,6 +31,7 @@ ROWS = [
     ("f2_flock_type", "Homes matching Flock's property criteria"),
     ("f3_rental", "Confirmed or Likely rentals"),
     ("f4_absentee", "Absentee owners"),
+    ("f4b_one_plus", "Owners with 1 to 25 homes"),
     ("f5_portfolio", "Owners with 2 to 25 homes (headline)"),
     ("f6_long_hold", "Priority tier: held 10+ years"),
     ("f7_top_tier", "Priority tier: top Fit Score"),
