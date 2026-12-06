@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 
+import numpy as np
 import pandas as pd
 
 from lib.common import ROOT, interim_dir, load_config, log, out_dir, raw_dir
@@ -35,6 +36,7 @@ ROWS = [
     ("f5_portfolio", "Owners with 2 to 25 homes (headline)"),
     ("f6_long_hold", "Priority tier: held 10+ years"),
     ("f7_top_tier", "Priority tier: top Fit Score"),
+    ("f8_call_first", "Call first: highest Fit Score"),
 ]
 
 
@@ -129,32 +131,50 @@ def main() -> None:
     metro = st[st.metro & st.in_layer]
     parcels_per_hu = metro.residential.sum() / metro.housing_units.sum()
     headline_ratio = metro.headline.sum() / metro.residential.sum()
-    st["residential_used"] = st.residential.where(st.in_layer, (st.housing_units * parcels_per_hu).round())
-    st["residential_source"] = st.in_layer.map({True: "State parcel layer", False: "Census housing units x metro parcel ratio"})
+    # A county is "measured" only when the layer types enough of its homes. Counties whose land
+    # use is blank or uses codes the classifier does not know (El Paso, Pueblo...) would otherwise
+    # count as zero; they are estimated like counties missing from the layer.
+    min_share = cfg["statewide"].get("min_typed_home_share", 0.25)
+    expected = st.housing_units * parcels_per_hu
+    st["measured"] = st.in_layer & (st.home.fillna(0) >= min_share * expected)
+    st["residential_used"] = st.residential.where(st.measured, expected.round())
+    st["residential_source"] = np.select(
+        [st.measured, st.in_layer], ["State parcel layer",
+         "Census housing units x metro parcel ratio (in layer, homes not typed)"],
+        "Census housing units x metro parcel ratio (not in layer)")
     st["est_ratio"] = (st.residential_used * headline_ratio).round()
-    st["est_direct"] = st.headline.where(st.in_layer, st.est_ratio)
+    st["est_direct"] = st.headline.where(st.measured, st.est_ratio)
     st["acs_gap"] = (st.rental / st.renter_1_4).round(2)
 
+    # Low: Likely homes scaled down to the Census renter count where the parcel data runs above it.
+    # (The Denver license rate is not used: about 44% of Denver Census rentals hold no license,
+    # so it measures license coverage, not rental share.)
+    st["census_scale"] = (st.renter_1_4 / st.rental).clip(upper=1).where(st.measured)
+    st["est_low_measured"] = (st.headline_confirmed + (st.headline - st.headline_confirmed) * st.census_scale)
+    m_low = st.loc[st.metro & st.measured, "est_low_measured"].sum()
+    metro_factor = m_low / metro.headline.sum()
+    st["est_low"] = st.est_low_measured.where(st.measured, st.est_ratio * metro_factor).round()
+
     lic = [r for r in _log_values("04_tag_rentals") if r["metric"].startswith("license_rate_among_absentee_")]
-    p = float(lic[-1]["value"]) if lic else None  # latest run; the log appends across reruns
+    p = float(lic[-1]["value"]) if lic else None  # reported for reference only
 
     non_metro = st[~st.metro]
+    nm_core = non_metro[~non_metro.resort]
     exact_metro = int(metro.headline.sum())
     exact_metro_conf = int(metro.headline_confirmed.sum())
-    base = exact_metro + int(non_metro.loc[~non_metro.resort, "est_direct"].sum())
+    base = exact_metro + int(nm_core.est_direct.sum())
     high = exact_metro + int(non_metro.est_direct.sum())
-    if p is not None:
-        low = exact_metro_conf + round((exact_metro - exact_metro_conf) * p) + round(
-            non_metro.loc[~non_metro.resort, "est_direct"].sum() * p)
-    else:
-        low = exact_metro + int(non_metro.loc[~non_metro.resort, "est_ratio"].sum() * 0.5)
+    low = int(round(m_low + nm_core.est_low.sum()))
     summary = {
         "label": "Estimate",
         "metro_exact_headline_homes": exact_metro,
         "metro_exact_confirmed": exact_metro_conf,
         "metro_headline_ratio": round(headline_ratio, 5),
         "metro_parcels_per_housing_unit": round(parcels_per_hu, 4),
-        "license_rate_among_absentee": p,
+        "license_rate_among_absentee_denver": p,
+        "metro_low_census_capped": int(round(m_low)),
+        "metro_low_factor": round(float(metro_factor), 4),
+        "counties_estimated_types_missing": sorted(st[st.in_layer & ~st.measured].index.tolist()),
         "statewide_low": int(low), "statewide_base": int(base), "statewide_high": int(high),
         "statewide_ratio_method_total": int(exact_metro + non_metro.est_ratio.sum()),
         "resort_counties": sorted(st[st.resort].index.tolist()),

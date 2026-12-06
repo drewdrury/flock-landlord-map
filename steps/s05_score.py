@@ -62,6 +62,7 @@ def main() -> None:
         df[f"score_{name}"] = s.where(df.f5_portfolio).astype("Int64")
     df["fit_score"] = (s_rent + s_abs + s_hold + s_port + s_eq).where(df.f5_portfolio).astype("Int64")
     df["f7_top_tier"] = df.f6_long_hold & (df.fit_score >= w["top_tier_min"]).fillna(False)
+    df["f8_call_first"] = df.f7_top_tier & (df.fit_score >= w["call_first_min"]).fillna(False)
 
     # owner-level score = best home score (used for owner ranking)
     owner_score = df[df.f5_portfolio].groupby("group_key").fit_score.max().rename("owner_fit_score")

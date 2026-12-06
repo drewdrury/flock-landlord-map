@@ -76,7 +76,7 @@ def map_payload(df: pd.DataFrame, masks: dict, masked: bool, cfg: dict, asof: st
     for r in df.itertuples():
         flags = (1 if r.high_value_flag else 0) | (2 if r.f6_long_hold else 0) | (
             4 if r.f7_top_tier else 0) | (8 if r.ptype == "residential_unspecified" else 0) | (
-            16 if r.flag_flock else 0)
+            16 if r.flag_flock else 0) | (32 if r.f8_call_first else 0)
         rental = {"Confirmed": 0, "Likely": 1}.get(r.rental_status, 2)
         homes.append([
             _clean(round(r.lat, 5)) if r.lat == r.lat else None,
@@ -97,7 +97,7 @@ def map_payload(df: pd.DataFrame, masks: dict, masked: bool, cfg: dict, asof: st
         "home_fields": ["lat", "lon", "owner", "county", "type", "addr", "city", "sale_date",
                         "sale_price", "years_held", "value", "equity_proxy", "rental", "absentee",
                         "score", "s_rental", "s_absentee", "s_hold", "s_portfolio", "s_equity", "flags"],
-        "flag_bits": {"high_value": 1, "long_hold": 2, "top_tier": 4, "type_unverified": 8, "flock": 16},
+        "flag_bits": {"high_value": 1, "long_hold": 2, "top_tier": 4, "type_unverified": 8, "flock": 16, "call_first": 32},
         "weights": cfg["fit_score"],
         "owners": owners, "homes": homes,
     }
@@ -121,6 +121,7 @@ def leads(df: pd.DataFrame, masks: dict, masked: bool, asof: str) -> pd.DataFram
         "Likely_Rental_Homes__c": g.rental_status.apply(lambda s: int((s == "Likely").sum())),
         "Long_Hold_Homes__c": g.f6_long_hold.sum(),
         "Top_Tier_Homes__c": g.f7_top_tier.sum(),
+        "Call_First_Homes__c": g.f8_call_first.sum(),
         "Years_Held__c": g.years_held.max(),
         "Headline_Assessor_Value__c": g.actual_value.sum(),
         "Equity_Proxy__c": (g.valid_value.sum() / g.valid_sale_price.sum()).round(2),
@@ -145,7 +146,7 @@ def leads(df: pd.DataFrame, masks: dict, masked: bool, asof: str) -> pd.DataFram
     cols = ["Company", "LastName", "Street", "City", "State", "PostalCode", "LeadSource",
             "Fit_Score__c", "Homes_Owned__c", "Homes_Owned_Metro__c", "Headline_Homes__c",
             "Confirmed_Rental_Homes__c", "Likely_Rental_Homes__c", "Long_Hold_Homes__c",
-            "Top_Tier_Homes__c", "Years_Held__c", "Rental_Status__c", "Absentee_Type__c",
+            "Top_Tier_Homes__c", "Call_First_Homes__c", "Years_Held__c", "Rental_Status__c", "Absentee_Type__c",
             "Equity_Proxy__c", "Equity_Proxy_Note__c", "LTV__c", "Headline_Assessor_Value__c",
             "Counties__c", "Owner_Type__c", "Linked_By__c", "Data_As_Of__c"]
     out = out[cols].sort_values(["Fit_Score__c", "Headline_Homes__c"], ascending=False)

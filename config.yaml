@@ -165,9 +165,11 @@ fit_score:
     - [2.0, 15]
     - [1.5, 10]
     - [1.2, 5]
-  top_tier_min: 60
+  top_tier_min: 60               # top tier: this score or more and held 10+ years
+  call_first_min: 75             # call-first group inside the top tier
 
 statewide:
+  min_typed_home_share: 0.25      # below this share of expected homes typed, a county is estimated from Census
   # Mountain and resort counties: absentee owners there are often second-home owners.
   # Flagged automatically when ACS seasonal vacancy share of housing units is above this level.
   resort_seasonal_share_threshold: 0.20
