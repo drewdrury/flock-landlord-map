@@ -1,6 +1,6 @@
 """Run the whole pipeline in order with one command.
 
-    python run.py                 # steps 00 to 08
+    python run.py                 # steps 00 to 09
     python run.py --from 03       # resume from a step
     python run.py --only 06       # one step (01b is the county fill step)
     RUN_DATE=2026-12-04 python run.py   # rerun on an earlier raw pull
@@ -14,7 +14,7 @@ import time
 from lib.common import log, run_date
 
 STEPS = ["00_probe", "01_fetch", "01b_county_fill", "02_clean", "03_link_owners", "04_tag_rentals",
-         "05_score", "06_funnel_statewide", "07_export", "08_basemap"]
+         "05_score", "06_funnel_statewide", "07_export", "08_basemap", "09_parcels"]
 
 
 def main() -> None:
