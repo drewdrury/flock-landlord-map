@@ -57,6 +57,20 @@ def _fetch(cfg: dict, county_value: str, pids: list[str]) -> list:
     return out
 
 
+def _ring_rdp(ring: list, tol: float) -> list:
+    """Simplify a closed ring. Plain Douglas-Peucker sees a closed ring as a zero-length line
+    (first point == last point) and drops every vertex, so split it at the vertex farthest
+    from the start and simplify the two halves."""
+    if ring and ring[0] == ring[-1]:
+        ring = ring[:-1]
+    if len(ring) < 3:
+        return []
+    x0, y0 = ring[0]
+    k = max(range(len(ring)), key=lambda i: (ring[i][0] - x0) ** 2 + (ring[i][1] - y0) ** 2)
+    out = _rdp(ring[:k + 1], tol) + _rdp(ring[k:] + [ring[0]], tol)[1:]
+    return out  # closed: ends on ring[0]
+
+
 def main() -> None:
     cfg = load_config()
     tol = cfg.get("basemap", {}).get("parcel_simplify_degrees", 0.000005)
@@ -80,7 +94,7 @@ def main() -> None:
             if pid not in homes_by_pid or pid in seen:
                 continue
             seen.add(pid)
-            ring = _rdp([tuple(p[:2]) for p in max(rings, key=len)], tol)
+            ring = _ring_rdp([tuple(p[:2]) for p in max(rings, key=len)], tol)
             if len(ring) < 4:
                 continue
             q = [(round(x * 1e6), round(y * 1e6)) for x, y in ring]
