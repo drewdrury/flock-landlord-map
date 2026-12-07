@@ -184,3 +184,9 @@ privacy:
 outputs:
   public_dir: outputs/public
   private_dir: outputs/private    # git-ignored; stays on this computer only
+
+# Map basemap (wayfinding only): Census TIGER roads and places, clipped to this box [W, S, E, N].
+basemap:
+  tiger_year: 2023
+  bbox: [-105.75, 39.10, -103.70, 40.30]
+  simplify_degrees: 0.0002
