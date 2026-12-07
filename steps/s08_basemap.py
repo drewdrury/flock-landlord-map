@@ -2,10 +2,13 @@
 
 Downloads US Census TIGER/Line primary and secondary roads and incorporated places for
 Colorado, clips them to the metro bounding box, simplifies the lines, and writes one compact
-file, outputs/public/basemap.json:
+file, outputs/public/<date>/basemap.json:
     roads:  [[name, class, [[lon, lat], ...]], ...]   class 1 = interstate/freeway, 2 = highway
     places: [[name, lat, lon, land_area_km2], ...]    city and town labels
-The artifact page cannot load map tiles from other hosts, so the basemap ships beside the data.
+Local streets for the metro counties go to outputs/public/<date>/streets/<x>_<y>.json, one file
+per 0.25-degree tile, so the map loads them only when zoomed in. Each file is a list of
+[name, flat delta-encoded coordinates x 1e5]. The artifact page cannot load map tiles from other
+hosts, so the basemap ships beside the data.
 """
 from __future__ import annotations
 
@@ -20,6 +23,56 @@ from lib.common import SESSION, load_config, log, out_dir, raw_dir
 STEP = "08_basemap"
 TIGER = "https://www2.census.gov/geo/tiger/TIGER{y}/{layer}/tl_{y}_08_{name}.zip"
 LAYERS = {"roads": ("PRISECROADS", "prisecroads"), "places": ("PLACE", "place")}
+COUNTY_ROADS = "https://www2.census.gov/geo/tiger/TIGER{y}/ROADS/tl_{y}_08{fips}_roads.zip"
+STREET_CLASSES = {"S1400", "S1630", "S1640"}  # local streets, ramps, service roads
+TILE = 0.25
+
+
+def _county_roads(fips: str, year: int) -> shapefile.Reader:
+    path = raw_dir() / "tiger" / f"tl_{year}_08{fips}_roads.zip"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists():
+        r = SESSION.get(COUNTY_ROADS.format(y=year, fips=fips), timeout=300)
+        r.raise_for_status()
+        path.write_bytes(r.content)
+    z = zipfile.ZipFile(path)
+    stem = f"tl_{year}_08{fips}_roads"
+    return shapefile.Reader(shp=io.BytesIO(z.read(stem + ".shp")), dbf=io.BytesIO(z.read(stem + ".dbf")))
+
+
+def streets(cfg: dict, year: int, tol: float) -> tuple[int, int]:
+    """Write tiled local streets for the metro counties. Returns (segments, bytes)."""
+    import math
+    fips = cfg.get("basemap", {}).get("street_county_fips", ["001", "005", "013", "014", "031", "035", "059"])
+    tiles: dict = {}
+    for f in fips:
+        rd = _county_roads(f, year)
+        names = [x[0] for x in rd.fields[1:]]
+        for sr in rd.iterShapeRecords():
+            rec = dict(zip(names, sr.record))
+            if rec.get("MTFCC") not in STREET_CLASSES:
+                continue
+            seg = _rdp(list(sr.shape.points), tol)
+            if len(seg) < 2:
+                continue
+            q = [(round(x * 1e5), round(y * 1e5)) for x, y in seg]
+            flat, px, py = [], 0, 0
+            for x, y in q:
+                flat += [x - px, y - py]
+                px, py = x, y
+            x0, y0 = seg[0]
+            key = f"{math.floor(x0 / TILE)}_{math.floor(y0 / TILE)}"
+            tiles.setdefault(key, []).append([rec.get("FULLNAME") or "", flat])
+    d = out_dir(cfg) / "streets"
+    d.mkdir(exist_ok=True)
+    total, n = 0, 0
+    for k, v in tiles.items():
+        p = d / f"{k}.json"
+        p.write_text(json.dumps(v, separators=(",", ":")))
+        total += p.stat().st_size
+        n += len(v)
+    (out_dir(cfg) / "streets_index.json").write_text(json.dumps({"tile": TILE, "tiles": sorted(tiles)}))
+    return n, total
 
 
 def _shp(kind: str, year: int) -> shapefile.Reader:
@@ -98,6 +151,9 @@ def main() -> None:
     log(STEP, "basemap_road_segments", len(roads))
     log(STEP, "basemap_places", len(places))
     log(STEP, "basemap_bytes", out.stat().st_size)
+    n, b = streets(cfg, year, bm.get("street_simplify_degrees", 0.00003))
+    log(STEP, "street_segments", n)
+    log(STEP, "street_tile_bytes", b)
 
 
 if __name__ == "__main__":
