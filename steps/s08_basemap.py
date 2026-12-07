@@ -155,12 +155,13 @@ def main() -> None:
     places.sort(key=lambda p: -p[3])
 
     out = out_dir(cfg) / "basemap.json"
-    src = f"US Census Bureau TIGER/Line {year}: primary and secondary roads, places (Colorado)"
+    syear = bm.get("street_tiger_year", year)
+    src = f"US Census Bureau TIGER/Line {year}: primary and secondary roads, places (Colorado); {syear}: local streets"
     out.write_text(json.dumps({"source": src, "roads": roads, "places": places}, separators=(",", ":")))
     log(STEP, "basemap_road_segments", len(roads))
     log(STEP, "basemap_places", len(places))
     log(STEP, "basemap_bytes", out.stat().st_size)
-    n, b = streets(cfg, year, bm.get("street_simplify_degrees", 0.00003))
+    n, b = streets(cfg, bm.get("street_tiger_year", year), bm.get("street_simplify_degrees", 0.00003))
     log(STEP, "street_segments", n)
     log(STEP, "street_tile_bytes", b)
 

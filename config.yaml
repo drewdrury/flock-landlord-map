@@ -188,5 +188,6 @@ outputs:
 # Map basemap (wayfinding only): Census TIGER roads and places, clipped to this box [W, S, E, N].
 basemap:
   tiger_year: 2023
+  street_tiger_year: 2024  # local streets; 2024 county files were already downloaded
   bbox: [-105.75, 39.10, -103.70, 40.30]
   simplify_degrees: 0.0002
