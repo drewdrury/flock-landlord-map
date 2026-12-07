@@ -28,13 +28,24 @@ STREET_CLASSES = {"S1400", "S1630", "S1640"}  # local streets, ramps, service ro
 TILE = 0.25
 
 
+def _download(url: str, path) -> None:
+    """Fetch a zip, keeping it only if it really is one. Census sometimes answers repeated
+    downloads with a small HTML "Request Rejected" page; wait and retry a few times."""
+    import time
+    for i in range(4):
+        r = SESSION.get(url, timeout=300)
+        if r.ok and r.content[:2] == b"PK":
+            path.write_bytes(r.content)
+            return
+        time.sleep(30 * (i + 1))
+    raise RuntimeError(f"{url} did not return a zip file after 4 tries; rerun this step later")
+
+
 def _county_roads(fips: str, year: int) -> shapefile.Reader:
     path = raw_dir() / "tiger" / f"tl_{year}_08{fips}_roads.zip"
     path.parent.mkdir(parents=True, exist_ok=True)
     if not path.exists():
-        r = SESSION.get(COUNTY_ROADS.format(y=year, fips=fips), timeout=300)
-        r.raise_for_status()
-        path.write_bytes(r.content)
+        _download(COUNTY_ROADS.format(y=year, fips=fips), path)
     z = zipfile.ZipFile(path)
     stem = f"tl_{year}_08{fips}_roads"
     return shapefile.Reader(shp=io.BytesIO(z.read(stem + ".shp")), dbf=io.BytesIO(z.read(stem + ".dbf")))
@@ -80,9 +91,7 @@ def _shp(kind: str, year: int) -> shapefile.Reader:
     path = raw_dir() / "tiger" / f"tl_{year}_08_{name}.zip"
     path.parent.mkdir(parents=True, exist_ok=True)
     if not path.exists():
-        r = SESSION.get(TIGER.format(y=year, layer=layer, name=name), timeout=300)
-        r.raise_for_status()
-        path.write_bytes(r.content)
+        _download(TIGER.format(y=year, layer=layer, name=name), path)
     z = zipfile.ZipFile(path)
     stem = f"tl_{year}_08_{name}"
     return shapefile.Reader(shp=io.BytesIO(z.read(stem + ".shp")), dbf=io.BytesIO(z.read(stem + ".dbf")))
