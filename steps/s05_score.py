@@ -57,10 +57,17 @@ def main() -> None:
     s_hold = df.years_held.map(lambda v: band(v, w["hold_years"]))
     s_port = df.homes_owned_statewide.map(lambda v: band(v, w["portfolio_size"]))
     s_eq = df.equity_proxy.map(lambda v: band(v, w["equity_proxy"]))
+    # Estate signal: the owner is a trust, or an estate/heirs by name. Public records carry no owner
+    # ages, so this stands in for the estate-planning moment (step-up in basis, succession).
+    es = w.get("estate_signal", {})
+    is_estate = (df.group_type != "entity") & df.group_name.fillna("").str.upper().str.strip().str.contains(
+        w.get("estate_name_pattern", r"$^"), regex=True)
+    df["estate_signal"] = np.select([is_estate, df.group_type == "trust"], ["estate", "trust"], "")
+    s_est = df.estate_signal.map(lambda k: es.get(k, 0) if k else 0)
     for name, s in [("rental", s_rent), ("absentee", s_abs), ("hold", s_hold),
-                    ("portfolio", s_port), ("equity", s_eq)]:
+                    ("portfolio", s_port), ("equity", s_eq), ("estate", s_est)]:
         df[f"score_{name}"] = s.where(df.f5_portfolio).astype("Int64")
-    df["fit_score"] = (s_rent + s_abs + s_hold + s_port + s_eq).where(df.f5_portfolio).astype("Int64")
+    df["fit_score"] = (s_rent + s_abs + s_hold + s_port + s_eq + s_est).where(df.f5_portfolio).astype("Int64")
     df["f7_top_tier"] = df.f6_long_hold & (df.fit_score >= w["top_tier_min"]).fillna(False)
     df["f8_call_first"] = df.f7_top_tier & (df.fit_score >= w["call_first_min"]).fillna(False)
 
@@ -77,6 +84,9 @@ def main() -> None:
             "at_or_above_cutoff": int((sc >= w["top_tier_min"]).sum())})
         hist = sc.value_counts(bins=range(0, 105, 5), sort=False)
         log(STEP, "score_histogram", {str(k): int(v) for k, v in hist.items()})
+    for k in ("trust", "estate"):
+        m = df.f5_portfolio & (df.estate_signal == k)
+        log(STEP, f"headline_{k}_signal", {"homes": int(m.sum()), "owners": int(df.loc[m, "group_key"].nunique())})
     log(STEP, "headline_homes_no_usable_sale_price",
         int((df.f5_portfolio & (df.equity_proxy_note != "")).sum()))
     log(STEP, "headline_homes_missing_sale_date", int((df.f5_portfolio & df.sale_date.isna()).sum()))

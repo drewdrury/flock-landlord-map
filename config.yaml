@@ -152,19 +152,23 @@ entity_linking:
 # Flock Fit Score. Proposed 2026-12-04; Drew signs off before deliverables.
 fit_score:
   rental_status: {Confirmed: 25, Likely: 15}
-  absentee: {out_of_state: 20, colorado_outside_metro: 15, in_metro_elsewhere: 10}
+  absentee: {out_of_state: 15, colorado_outside_metro: 10, in_metro_elsewhere: 5}
   hold_years:          # [min_years, points], highest matching band wins
     - [20, 20]
     - [15, 15]
     - [10, 10]
   portfolio_size:      # [min_homes, points]
-    - [11, 20]
-    - [5, 15]
-    - [2, 10]
+    - [11, 15]
+    - [5, 10]
+    - [2, 5]
   equity_proxy:        # [min ratio of assessor value to last sale price, points]
     - [2.0, 15]
     - [1.5, 10]
     - [1.2, 5]
+  # Estate signal (added 2026-12-08, Drew): public records hold no owner ages, so the closest
+  # public sign of an estate-planning decision is an owner that is a trust or an estate.
+  estate_signal: {trust: 10, estate: 10}
+  estate_name_pattern: '\b(ESTATE OF|HEIRS|DECEASED|DECD|LIFE ESTATE|PERSONAL REPRESENTATIVE)\b|(?<!REAL )\bESTATE$'  # individuals and trusts only, so "Real Estate LLC" never matches
   top_tier_min: 60               # top tier: this score or more and held 10+ years
   call_first_min: 75             # call-first group inside the top tier
 
