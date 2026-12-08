@@ -169,8 +169,8 @@ fit_score:
   # public sign of an estate-planning decision is an owner that is a trust or an estate.
   estate_signal: {trust: 10, estate: 10}
   estate_name_pattern: '\b(ESTATE OF|HEIRS|DECEASED|DECD|LIFE ESTATE|PERSONAL REPRESENTATIVE)\b|(?<!REAL )\bESTATE$'  # individuals and trusts only, so "Real Estate LLC" never matches
-  top_tier_min: 60               # top tier: this score or more and held 10+ years
-  call_first_min: 75             # call-first group inside the top tier
+  top_tier_min: 55               # top tier: this score or more and held 10+ years (was 60 before the estate signal; Drew, 2026-12-08)
+  call_first_min: 70             # call-first group inside the top tier (was 75)
 
 statewide:
   min_typed_home_share: 0.25      # below this share of expected homes typed, a county is estimated from Census
